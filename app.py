@@ -5,24 +5,23 @@ from typing import Dict, List, Optional, Tuple
 
 import faiss
 import numpy as np
+import pandas as pd
 import streamlit as st
 import torch
 from PIL import Image
-from transformers import SiglipImageProcessor, SiglipModel, SiglipTokenizer
 
 from utils import (
     construct_grounding_dino_text_prompt,
     construct_siglip_query,
     draw_boxes_on_image,
     encode_image,
-    encode_text,
+    encode_siglip_text,
+    load_siglip_model,
 )
 
 ###############################
 # Configuration
 ###############################
-
-SIGLIP_MODEL_NAME = "google/siglip-so400m-patch14-384"
 GROUNDING_DINO_MODEL_NAME = "IDEA-Research/grounding-dino-base"
 
 DEFAULT_INDEX_DIR = "./index_data"
@@ -64,12 +63,7 @@ class RegionMetadata:
 
 @st.cache_resource(show_spinner=True)
 def load_siglip_device_and_model():
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor = SiglipImageProcessor.from_pretrained(SIGLIP_MODEL_NAME)
-    tokenizer = SiglipTokenizer.from_pretrained(SIGLIP_MODEL_NAME)
-    model = SiglipModel.from_pretrained(SIGLIP_MODEL_NAME).to(device)
-    model.eval()
-    return device, processor, tokenizer, model
+    return load_siglip_model()
 
 
 ###############################
@@ -192,6 +186,30 @@ def run_grounding_dino_on_image(
     box_threshold: float = 0.25,
     text_threshold: float = 0.25,
 ) -> Optional[Image.Image]:
+    """Run Grounding DINO and return annotated image."""
+    gd_result = get_grounding_dino_results(
+        image_path, text_prompt, box_threshold, text_threshold
+    )
+    if gd_result is None:
+        return None
+    image, boxes, labels, scores = gd_result
+    return draw_boxes_on_image(image, boxes, labels, scores)
+
+
+@dataclass
+class GroundingDinoResult:
+    boxes: List[List[float]]
+    scores: List[float]
+    labels: List[str]
+
+
+def get_grounding_dino_results(
+    image_path: str,
+    text_prompt: str,
+    box_threshold: float = 0.25,
+    text_threshold: float = 0.25,
+) -> Optional[Tuple[Image.Image, List[List[float]], List[str], List[float]]]:
+    """Run Grounding DINO and return image with detection results."""
     gd = load_grounding_dino()
     if gd is None:
         return None
@@ -221,10 +239,8 @@ def run_grounding_dino_on_image(
         boxes = result["boxes"].cpu().numpy().tolist()
         labels = result["labels"]
         scores = result["scores"].cpu().numpy().tolist()
-        image = draw_boxes_on_image(image, boxes, labels, scores)
-        return image
-    except Exception as e:
-        st.error(f"Error running Grounding DINO on {image_path}: {e}")
+        return image, boxes, labels, scores
+    except Exception:
         return None
 
 
@@ -280,7 +296,7 @@ def main():
 
     search_mode = st.radio("Query type", ["Text", "Image"], horizontal=True)
 
-    device, processor, tokenizer, model = load_siglip_device_and_model()
+    device, tokenizer, processor, model = load_siglip_device_and_model()
 
     query_emb: Optional[np.ndarray] = None
     grounding_text_prompt: Optional[str] = None
@@ -288,13 +304,13 @@ def main():
     if search_mode == "Text":
         text_query = st.text_input(
             "Text query",
-            value="a red car",
+            value="traffic light",
             help="Describe the object you are looking for.",
         )
         if text_query.strip():
             if st.button("Run text search"):
                 siglip_query = construct_siglip_query(text_query)
-                query_emb = encode_text(siglip_query, device, tokenizer, model)
+                query_emb = encode_siglip_text(siglip_query, device, tokenizer, model)
                 grounding_text_prompt = construct_grounding_dino_text_prompt(text_query)
     else:
         uploaded = st.file_uploader(
@@ -332,6 +348,9 @@ def main():
 
         st.markdown("### Search results")
 
+        # Collect data for download
+        download_data = []
+
         # Display results in rows of 3
         for i in range(0, len(results), 3):
             cols = st.columns(3)
@@ -341,19 +360,43 @@ def main():
                     with col:
                         try:
                             # Try Grounding DINO first
+                            gd_result = None
                             if grounding_text_prompt:
-                                annotated = run_grounding_dino_on_image(
+                                gd_result = get_grounding_dino_results(
                                     image_path=meta.image_path,
                                     text_prompt=grounding_text_prompt,
                                     box_threshold=box_threshold,
                                     text_threshold=text_threshold,
                                 )
-                                if annotated is not None:
+                                if gd_result is not None:
+                                    img, boxes, labels, gd_scores = gd_result
+                                    annotated = draw_boxes_on_image(
+                                        img, boxes, labels, gd_scores
+                                    )
                                     st.image(
                                         annotated,
                                         caption=f"SigLip: {score:.3f}",
                                         width="content",
                                     )
+
+                                    # Add to download data (one row per box)
+                                    for box, label, gd_score in zip(
+                                        boxes, labels, gd_scores
+                                    ):
+                                        download_data.append(
+                                            {
+                                                "image_path": os.path.abspath(
+                                                    meta.image_path
+                                                ),
+                                                "siglip_score": score,
+                                                "box_x1": box[0],
+                                                "box_y1": box[1],
+                                                "box_x2": box[2],
+                                                "box_y2": box[3],
+                                                "box_score": gd_score,
+                                                "box_label": label,
+                                            }
+                                        )
                                     continue
 
                             # Fall back to original image with SigLIP score
@@ -361,8 +404,33 @@ def main():
                             st.image(
                                 img, caption=f"SigLip: {score:.3f}", width="content"
                             )
+
+                            # Add to download data (no grounding dino result)
+                            download_data.append(
+                                {
+                                    "image_path": os.path.abspath(meta.image_path),
+                                    "siglip_score": score,
+                                    "box_x1": None,
+                                    "box_y1": None,
+                                    "box_x2": None,
+                                    "box_y2": None,
+                                    "box_score": None,
+                                    "box_label": None,
+                                }
+                            )
                         except Exception:
                             pass
+
+        # Add download button
+        if download_data:
+            df = pd.DataFrame(download_data)
+            parquet_buffer = df.to_parquet(index=False)
+            st.download_button(
+                label="Download results (parquet)",
+                data=parquet_buffer,
+                file_name="search_results.parquet",
+                mime="application/octet-stream",
+            )
 
 
 if __name__ == "__main__":

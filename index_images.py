@@ -22,9 +22,8 @@ import numpy as np
 import torch
 from PIL import Image
 from tqdm import tqdm
-from transformers import SiglipImageProcessor, SiglipModel
 
-from utils import encode_images_batch
+from utils import encode_images_batch, load_siglip_model
 
 # Configuration
 SIGLIP_MODEL_NAME = "google/siglip-so400m-patch14-384"
@@ -58,16 +57,6 @@ def get_index_paths(index_dir: str) -> Tuple[str, str, str, str, str, str]:
         manifest_file,
         chunks_dir,
     )
-
-
-def load_model():
-    """Load SigLIP model and processor."""
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"Using device: {device}")
-    processor = SiglipImageProcessor.from_pretrained(SIGLIP_MODEL_NAME)
-    model = SiglipModel.from_pretrained(SIGLIP_MODEL_NAME).to(device)
-    model.eval()
-    return device, processor, model
 
 
 def iter_image_files(folder: str) -> List[str]:
@@ -116,7 +105,7 @@ def build_index(image_folder: str, index_dir: str) -> None:
     os.makedirs(index_dir, exist_ok=True)
     os.makedirs(chunks_dir, exist_ok=True)
 
-    device, processor, model = load_model()
+    device, tokenizer, processor, model = load_siglip_model()
 
     image_paths = iter_image_files(image_folder)
     if not image_paths:

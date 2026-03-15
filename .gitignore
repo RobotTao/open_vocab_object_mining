@@ -44,14 +44,10 @@ models/
 
 # Data
 images/
-*.jpg
-*.jpeg
-*.png
-*.bmp
-*.webp
 
 # Index data
 index_data/
+image_dataset/
 *.npy
 *.jsonl
 *.faiss

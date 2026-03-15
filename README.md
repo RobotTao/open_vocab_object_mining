@@ -9,25 +9,35 @@
 - **Grounding DINO**: 对检测到的目标进行定位并绘制边界框
 - **FAISS 索引**: 使用 FAISS 进行快速相似性搜索
 
+### 检索婴儿车
+![alt text](./resources/test1.png)
+
+### 检索红绿灯
+![alt text](./resources/test2.png)
+
+### 检索限速标志
+![alt text](./resources/test3.png)
+
 ## 环境设置
 
-### 1. 创建并激活 conda 环境
+### 使用 environment.yml
+
+```bash
+# 克隆仓库后,在项目根目录运行:
+conda env create -f environment.yml
+conda activate open-vocab-object-mining
+```
+
+### 手动安装(备选)
 
 ```bash
 conda create -n open-vocab-object-mining python=3.11
 conda activate open-vocab-object-mining
-```
 
-### 2. 安装依赖
-
-```bash
 # 核心依赖
 pip install torch torchvision
-pip install transformers faiss-cpu numpy pillow
+pip install transformers faiss-cpu numpy pillow pandas
 pip install streamlit
-
-# 可选: GPU 支持的 FAISS
-# pip install faiss-gpu
 ```
 
 ## 图像索引

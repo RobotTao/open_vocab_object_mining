@@ -5,8 +5,42 @@ from typing import List
 import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
+from transformers.models.siglip2 import Siglip2Tokenizer
 
 SIGLIP_PROMPT_TEMPLATE = "This is a photo of {}."
+
+
+def load_siglip_model(model_name: str = "google/siglip2-giant-opt-patch16-256"):
+    """Load SigLIP model and processor."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    from transformers.models.siglip import (
+        SiglipImageProcessor,
+        SiglipModel,
+        SiglipTokenizer,
+    )
+
+    if "siglip2" in model_name:
+        from transformers.models.siglip2 import Siglip2Tokenizer
+
+        processor = SiglipImageProcessor.from_pretrained(model_name)
+        model = SiglipModel.from_pretrained(
+            model_name,
+            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
+        ).to(device)
+        model.eval()
+        tokenizer = Siglip2Tokenizer.from_pretrained(model_name)
+    elif "siglip" in model_name:
+
+        processor = SiglipImageProcessor.from_pretrained(model_name)
+        model = SiglipModel.from_pretrained(
+            model_name,
+            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
+        ).to(device)
+        model.eval()
+        tokenizer = SiglipTokenizer.from_pretrained(model_name)
+    else:
+        raise ValueError(f"Unsupported model name: {model_name}")
+    return device, tokenizer, processor, model
 
 
 def encode_image(image: Image.Image, device, processor, model) -> np.ndarray:
@@ -46,9 +80,20 @@ def encode_images_batch(
     return image_features.astype(np.float32)
 
 
-def encode_text(text: str, device, tokenizer, model) -> np.ndarray:
+def encode_siglip_text(text: str, device, tokenizer, model) -> np.ndarray:
     """Encode text using SigLIP."""
-    inputs = tokenizer(text=text, return_tensors="pt", padding="max_length").to(device)
+    if isinstance(tokenizer, Siglip2Tokenizer):
+        inputs = tokenizer(
+            text=text,
+            return_tensors="pt",
+            padding="max_length",
+            max_length=64,
+            truncation=True,
+        ).to(device)
+    else:
+        inputs = tokenizer(text=text, return_tensors="pt", padding="max_length").to(
+            device
+        )
     with torch.no_grad():
         text_embeds = model.get_text_features(**inputs)
         text_feature = (
