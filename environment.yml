@@ -1,0 +1,27 @@
+name: open-vocab-object-mining
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - numpy
+  - pandas
+  - pillow
+  - tqdm
+  - pytorch
+  - torchvision
+  - cudatoolkit
+  - pip:
+      - faiss-cpu
+      - streamlit
+      - streamlit-modal
+      - streamlit-file-browser
+      - transformers
+      - sentencepiece
+      - timm
+      - huggingface_hub
+      - groundingdino-py
+      - opencv-python
